@@ -1,5 +1,11 @@
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+// InnerTube requests go through the Render proxy (po-token-server) so they
+// leave from that server's address instead of a blocked datacenter address.
+// DNS on the proxy is resolved via Cloudflare 1.1.1.1.
+const YT_PROXY_URL = 'https://po-token-server.onrender.com/youtubei';
+const YT_DIRECT_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+
 function extractVideoId(url) {
   try {
     const u = new URL(url);
@@ -40,21 +46,23 @@ async function innertubeDownload(videoId, type, env) {
     payload.serviceIntegrityDimensions = { poToken: env.PO_TOKEN };
   }
 
-  const res = await fetch(
-    'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': BROWSER_UA,
-        'X-YouTube-Client-Name': '1',
-        'X-YouTube-Client-Version': '2.20241120.00.00',
-        'Origin': 'https://www.youtube.com',
-        'Referer': 'https://www.youtube.com/',
-      },
-      body: JSON.stringify(payload),
-    }
-  );
+  const headers = {
+    'Content-Type': 'application/json',
+    'User-Agent': BROWSER_UA,
+    'X-YouTube-Client-Name': '1',
+    'X-YouTube-Client-Version': '2.20241120.00.00',
+    'Origin': 'https://www.youtube.com',
+    'Referer': 'https://www.youtube.com/',
+  };
+  const body = JSON.stringify(payload);
+
+  let res;
+  try {
+    res = await fetch(YT_PROXY_URL, { method: 'POST', headers, body });
+    if (!res.ok) throw new Error(`proxy: ${res.status}`);
+  } catch (e) {
+    res = await fetch(YT_DIRECT_URL, { method: 'POST', headers, body });
+  }
 
   if (!res.ok) throw new Error(`Innertube failed: ${res.status}`);
   const data = await res.json();
