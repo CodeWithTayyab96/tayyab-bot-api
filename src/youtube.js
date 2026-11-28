@@ -37,7 +37,7 @@ async function innertubeDownload(videoId, type, env) {
     },
     playbackContext: {
       contentPlaybackContext: {
-        signatureTimestamp: 20073,
+        signatureTimestamp: 20779,
       },
     },
   };
