@@ -29,7 +29,7 @@ async function innertubeDownload(videoId, type, env) {
     context: {
       client: {
         clientName: 'WEB',
-        clientVersion: '2.20241120.00.00',
+        clientVersion: '2.20261125.00.00',
         hl: 'en',
         gl: 'US',
         visitorData,
@@ -50,7 +50,7 @@ async function innertubeDownload(videoId, type, env) {
     'Content-Type': 'application/json',
     'User-Agent': BROWSER_UA,
     'X-YouTube-Client-Name': '1',
-    'X-YouTube-Client-Version': '2.20241120.00.00',
+    'X-YouTube-Client-Version': '2.20261125.00.00',
     'Origin': 'https://www.youtube.com',
     'Referer': 'https://www.youtube.com/',
   };
