@@ -3,6 +3,7 @@ import { ok, fail } from './response.js';
 import { getFile, putFile, cleanup } from './filestore.js';
 import { youtubeDownload, isYouTubeUrl } from './youtube.js';
 import { tiktokDownload } from './tiktok.js';
+import { mediaFrom, fileName } from './media.js';
 import { socialDownload, detectSite } from './social.js';
 import { aiChat } from './ai.js';
 import { textToSpeech } from './tts.js';
@@ -166,7 +167,7 @@ async function handleDownload(url, env) {
 
   if (host.includes('tiktok.com')) {
     const result = await tiktokDownload(link);
-    return ok(result);
+    return mediaDownload(result);
   }
 
   if (host.includes('spotify.com')) {
@@ -183,7 +184,7 @@ async function handleDownload(url, env) {
     return ok(result);
   }
 
-  return fail(400, 'Unsupported URL. Supported: YouTube, TikTok, Instagram, Facebook, X, Spotify');
+  return fail(400, 'Unsupported URL. Supported: YouTube (unavailable for now), TikTok, Facebook, X, Spotify');
 }
 
 async function spotifyToYoutube(spotifyUrl, type, env) {
@@ -228,8 +229,22 @@ async function handleYtMp4(url, env) {
 async function handleTikTok(url) {
   const link = url.searchParams.get('url');
   if (!link) return fail(400, 'Missing url parameter');
-  const result = await tiktokDownload(link);
-  return ok(result);
+  return mediaDownload(await tiktokDownload(link));
+}
+
+// A download whose media comes through the worker (its CDN signs the link to
+// the worker's own request): the video itself, the title and thumbnail in
+// X-Title (percent-encoded) and X-Thumbnail, its name in Content-Disposition.
+async function mediaDownload(result) {
+  const ext = result.type === 'audio' ? 'mp3' : 'mp4';
+  const { response, error } = await mediaFrom(result.urls || [result.download], {
+    title: result.title,
+    thumbnail: result.thumbnail,
+    filename: fileName(result.title, ext),
+    contentType: result.type === 'audio' ? 'audio/mpeg' : 'video/mp4',
+  });
+  if (response) return response;
+  return fail(502, `Could not fetch the media: ${error}`);
 }
 
 async function handleSpotify(url, env) {

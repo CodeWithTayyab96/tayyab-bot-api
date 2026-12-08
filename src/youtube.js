@@ -29,7 +29,7 @@ async function innertubeDownload(videoId, type, env) {
     context: {
       client: {
         clientName: 'WEB',
-        clientVersion: '2.20261125.00.00',
+        clientVersion: '2.20261206.00.00',
         hl: 'en',
         gl: 'US',
         visitorData,
@@ -37,7 +37,7 @@ async function innertubeDownload(videoId, type, env) {
     },
     playbackContext: {
       contentPlaybackContext: {
-        signatureTimestamp: 20779,
+        signatureTimestamp: 20789,
       },
     },
   };
@@ -50,26 +50,34 @@ async function innertubeDownload(videoId, type, env) {
     'Content-Type': 'application/json',
     'User-Agent': BROWSER_UA,
     'X-YouTube-Client-Name': '1',
-    'X-YouTube-Client-Version': '2.20261125.00.00',
+    'X-YouTube-Client-Version': '2.20261206.00.00',
     'Origin': 'https://www.youtube.com',
     'Referer': 'https://www.youtube.com/',
   };
   const body = JSON.stringify(payload);
 
-  let res;
-  try {
-    res = await fetch(YT_PROXY_URL, { method: 'POST', headers, body });
-    if (!res.ok) throw new Error(`proxy: ${res.status}`);
-  } catch (e) {
-    res = await fetch(YT_DIRECT_URL, { method: 'POST', headers, body });
+  // The proxy first (it was added for YouTube's datacenter-address check),
+  // then YouTube itself when the proxy is down or refused.
+  let data = null;
+  let why = '';
+  for (const target of [YT_PROXY_URL, YT_DIRECT_URL]) {
+    try {
+      const res = await fetch(target, { method: 'POST', headers, body });
+      if (!res.ok) {
+        why = `Innertube failed: ${res.status}`;
+        continue;
+      }
+      const d = await res.json();
+      if (d.playabilityStatus?.status === 'OK') {
+        data = d;
+        break;
+      }
+      why = d.playabilityStatus?.reason || 'Video not available';
+    } catch (e) {
+      why = e.message;
+    }
   }
-
-  if (!res.ok) throw new Error(`Innertube failed: ${res.status}`);
-  const data = await res.json();
-
-  if (data.playabilityStatus?.status !== 'OK') {
-    throw new Error(data.playabilityStatus?.reason || 'Video not available');
-  }
+  if (!data) throw new Error(why || 'Video not available');
 
   const title = data.videoDetails?.title || 'Unknown';
   const thumbnail = data.videoDetails?.thumbnail?.thumbnails?.slice(-1)[0]?.url || '';
@@ -93,7 +101,12 @@ async function innertubeDownload(videoId, type, env) {
       .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0))[0];
   }
 
-  if (!chosen?.url) throw new Error('No suitable format found via innertube');
+  if (!chosen?.url) {
+    // Since late 2025 the WEB player lists its formats with no URL at all
+    // (it wants a poToken, or hands out signed URLs the player's own
+    // JavaScript unlocks), so there is nothing to download from.
+    throw new Error('YouTube gave no playable URL for this video');
+  }
 
   return {
     title,
@@ -105,67 +118,14 @@ async function innertubeDownload(videoId, type, env) {
   };
 }
 
-async function saveTubeDownload(videoId, type) {
-  const infoUrl = `https://cdn400.savetube.vip/info?url=https://www.youtube.com/watch?v=${videoId}`;
-  const infoRes = await fetch(infoUrl, {
-    headers: { 'User-Agent': BROWSER_UA, 'Accept': 'application/json' },
-  });
-  if (!infoRes.ok) throw new Error(`SaveTube info failed: ${infoRes.status}`);
-  const info = await infoRes.json();
-
-  const title = info.data?.title || 'Unknown';
-  const thumbnail = info.data?.thumbnail || '';
-  const rawDuration = info.data?.duration || 0;
-  const duration = typeof rawDuration === 'string' ? parseInt(rawDuration, 10) || 0 : rawDuration;
-  const durationStr = `${Math.floor(duration / 60)}:${String(duration % 60).padStart(2, '0')}`;
-
-  if (duration > 600) throw new Error('Video exceeds 10-minute limit');
-
-  const format = type === 'mp3' ? 'mp3' : 'mp4';
-  const quality = type === 'mp3' ? '128' : '720';
-
-  const dlBody = JSON.stringify({
-    url: `https://www.youtube.com/watch?v=${videoId}`,
-    format,
-    quality,
-  });
-
-  const dlRes = await fetch('https://cdn400.savetube.vip/download', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'User-Agent': BROWSER_UA,
-      'Accept': 'application/json',
-    },
-    body: dlBody,
-  });
-
-  if (!dlRes.ok) throw new Error(`SaveTube download failed: ${dlRes.status}`);
-  const dlData = await dlRes.json();
-  const downloadUrl = dlData.data?.download_url || dlData.data?.url || dlData.url;
-  if (!downloadUrl) throw new Error('SaveTube returned no download URL');
-
-  return {
-    title,
-    thumbnail,
-    duration: durationStr,
-    format: type === 'mp3' ? 'mp3' : 'mp4',
-    download: downloadUrl,
-    site: 'youtube',
-  };
-}
-
+// SaveTube, the old second way, is gone: savetube.vip forwards to
+// ytube.savetube.me, which no longer resolves.
 export async function youtubeDownload(url, type, env) {
   const videoId = extractVideoId(url);
   if (!videoId) throw new Error('Invalid YouTube URL');
-
   try {
     return await innertubeDownload(videoId, type, env);
   } catch (e) {
-    try {
-      return await saveTubeDownload(videoId, type);
-    } catch (e2) {
-      throw new Error(`YouTube download failed. Innertube: ${e.message}; SaveTube: ${e2.message}`);
-    }
+    throw new Error(`YouTube download failed: ${e.message}`);
   }
 }
