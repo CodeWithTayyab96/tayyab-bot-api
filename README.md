@@ -8,12 +8,21 @@ Free API for WhatsApp bots — downloads, AI chat, TTS, cards, image effects, to
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/download?url=&type=mp3\|mp4` | Universal downloader (YouTube, TikTok, Instagram, Facebook, X, Spotify) |
-| `GET /api/download/ytaudio?url=` | YouTube audio (MP3) |
-| `GET /api/download/ytmp4?url=` | YouTube video (MP4) |
-| `GET /api/download/tiktok?url=` | TikTok video |
-| `GET /api/download/spotify?url=` | Spotify track (via YouTube) |
+| `GET /api/download?url=&type=mp3\|mp4` | Universal downloader (TikTok, Facebook, X; YouTube and Spotify unavailable for now) |
+| `GET /api/download/ytaudio?url=` | YouTube audio (MP3): unavailable for now, see below |
+| `GET /api/download/ytmp4?url=` | YouTube video (MP4): unavailable for now |
+| `GET /api/download/tiktok?url=` | TikTok video: the file itself, streamed |
+| `GET /api/download/spotify?url=` | Spotify track (via YouTube): unavailable for now |
 | `GET /api/download/ytsearch?q=` | YouTube search (returns up to 10 results) |
+
+TikTok answers with the video, not a link: `Content-Type: video/mp4`, its name
+in `Content-Disposition`, and the title (percent-encoded) and thumbnail in
+`X-Title` and `X-Thumbnail`. The same goes for a TikTok link on the universal
+endpoint.
+
+YouTube refuses the servers this API runs on ("Sign in to confirm you're not a
+bot"), so YouTube, and Spotify (which resolves through it), fail with that
+error. Instagram was dropped: the extractor it used no longer exists.
 
 ### Cards
 

@@ -162,19 +162,22 @@ th{color:#94a3b8}
 
 <h3>Universal Download</h3>
 <pre>GET /api/download?url=LINK&amp;type=mp3|mp4&amp;apikey=KEY</pre>
-<p>Downloads from YouTube, TikTok, Instagram, Facebook, X, and Spotify.</p>
+<p>Downloads from TikTok, Facebook and X. YouTube (and Spotify, which goes through it) is unavailable for now: YouTube refuses this API's servers. Instagram was dropped.</p>
 <p>Params: <span class="param">url</span> (required), <span class="param">type</span> (mp3 or mp4, default mp4)</p>
 <p>Example:</p>
 <pre>GET ${baseUrl}/api/download?url=https://youtube.com/watch?v=dQw4w9WgXcQ&amp;type=mp4&amp;apikey=tayyab</pre>
 
 <h3>YouTube Audio (MP3)</h3>
 <pre>GET /api/download/ytaudio?url=YOUTUBE_LINK&amp;apikey=KEY</pre>
+<p>Unavailable for now: YouTube refuses this API's servers ("Sign in to confirm you're not a bot").</p>
 
 <h3>YouTube Video (MP4)</h3>
 <pre>GET /api/download/ytmp4?url=YOUTUBE_LINK&amp;apikey=KEY</pre>
+<p>Unavailable for now, as above.</p>
 
 <h3>TikTok Video</h3>
 <pre>GET /api/download/tiktok?url=TIKTOK_LINK&amp;apikey=KEY</pre>
+<p>Answers with the video file itself (video/mp4), its title and thumbnail in the X-Title and X-Thumbnail headers.</p>
 
 <h3>Spotify Track</h3>
 <pre>GET /api/download/spotify?url=SPOTIFY_TRACK_URL&amp;type=mp3&amp;apikey=KEY</pre>
