@@ -100,19 +100,23 @@ async function tikwmDownload(url) {
 
 // The video's details and where its bytes are, best first: the direct page's
 // signed CDN link (only the worker's own request can fetch it, hence the
-// caller gets the streamed bytes, not this link), then TikWM's when the page
-// fails. The handler streams `urls`.
+// caller gets the streamed bytes, not this link), then TikWM's. Every
+// extractor that succeeds contributes its link, so the handler streams
+// `urls` in order: a link that answers 403 on the worker's fetch falls
+// through to the next one instead of failing the download.
 export async function tiktokDownload(url) {
   validateTikTokUrl(url);
 
   const errors = [];
+  const found = [];
   for (const extract of [directExtract, tikwmDownload]) {
     try {
-      const found = await extract(url);
-      return { ...found, urls: [found.download] };
+      found.push(await extract(url));
     } catch (e) {
       errors.push(e.message);
     }
   }
-  throw new Error(`TikTok download failed. ${errors.join('; ')}`);
+  if (!found.length) throw new Error(`TikTok download failed. ${errors.join('; ')}`);
+  const first = found[0];
+  return { ...first, urls: found.map(f => f.download) };
 }
