@@ -75,8 +75,8 @@ function chooseFormat(data, type) {
   return result;
 }
 
-async function visionosDownload(videoId, type, target) {
-  const { visitorData, cookie } = await watchPageSession(videoId);
+async function visionosDownload(videoId, type, session) {
+  const { visitorData, cookie } = session;
 
   const payload = {
     videoId,
@@ -111,7 +111,7 @@ async function visionosDownload(videoId, type, target) {
     'Origin': 'https://www.youtube.com',
   };
 
-  const res = await fetch(target, {
+  const res = await fetch(YT_DIRECT_URL, {
     method: 'POST', headers, body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`VisionOS player failed: ${res.status}`);
@@ -223,22 +223,39 @@ export async function youtubeDownload(url, type, env) {
   // which needs no token at all, only a watch-page visit. VISIONOS goes
   // direct only: the Render proxy answers it with the bot check (it was
   // built to forward WEB player requests, and Render's address is
-  // flagged for this client). A transient failure gets fresh visits
-  // after a short pause. The error names every way that failed, so a
-  // dead YouTube is honest, not a spinner.
+  // flagged for this client). One watch-page visit serves every
+  // VISIONOS attempt: the watch page is what YouTube rate-limits (429),
+  // so a fresh visit per attempt trips the throttle faster than the
+  // retries help. A transient failure gets fresh player tries on the
+  // same visit after a short pause. The error names every way that
+  // failed, so a dead YouTube is honest, not a spinner.
   const errors = [];
   try {
     return await innertubeDownload(videoId, type, env);
   } catch (e) {
     errors.push(e.message);
   }
-  for (let attempt = 0; attempt < 5; attempt++) {
+  let session = null;
+  let sessionError = '';
+  for (let s = 0; s < 2 && !session; s++) {
     try {
-      return await visionosDownload(videoId, type, YT_DIRECT_URL);
+      session = await watchPageSession(videoId);
     } catch (e) {
-      errors.push(e.message);
-      if (!isTransientYouTubeError(e.message)) break;
-      await sleep(1000);
+      sessionError = e.message;
+      if (isTransientYouTubeError(e.message)) await sleep(2000);
+    }
+  }
+  if (!session) {
+    errors.push(sessionError);
+  } else {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return await visionosDownload(videoId, type, session);
+      } catch (e) {
+        errors.push(e.message);
+        if (!isTransientYouTubeError(e.message)) break;
+        await sleep(1000);
+      }
     }
   }
   throw new Error(`YouTube download failed: ${errors.join('; ')}`);
