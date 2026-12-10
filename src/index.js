@@ -3,6 +3,7 @@ import { ok, fail } from './response.js';
 import { getFile, putFile, cleanup } from './filestore.js';
 import { youtubeDownload, isYouTubeUrl } from './youtube.js';
 import { tiktokDownload, tiktokViaRender } from './tiktok.js';
+import { instagramViaRender } from './instagram.js';
 import { mediaFrom, fileName } from './media.js';
 import { socialDownload, detectSite } from './social.js';
 import { aiChat } from './ai.js';
@@ -59,6 +60,7 @@ export default {
       if (path === '/api/download/ytaudio') return await handleYtAudio(url, env);
       if (path === '/api/download/ytmp4') return await handleYtMp4(url, env);
       if (path === '/api/download/tiktok') return await handleTikTok(url);
+      if (path === '/api/download/instagram') return await handleInstagram(url);
       if (path === '/api/download/spotify') return await handleSpotify(url, env);
       if (path === '/api/download/ytsearch') return await handleYtSearch(url);
 
@@ -173,6 +175,10 @@ async function handleDownload(url, env) {
     return mediaDownload(result);
   }
 
+  if (host.includes('instagram.com')) {
+    return await instagramViaRender(link);
+  }
+
   if (host.includes('spotify.com')) {
     const m = link.match(/track\/([a-zA-Z0-9]+)/);
     if (!m) return fail(400, 'Invalid Spotify URL — only tracks are supported');
@@ -187,7 +193,7 @@ async function handleDownload(url, env) {
     return ok(result);
   }
 
-  return fail(400, 'Unsupported URL. Supported: YouTube (unavailable for now), TikTok, Facebook, X, Spotify');
+  return fail(400, 'Unsupported URL. Supported: YouTube, TikTok, Instagram, Facebook, X, Spotify');
 }
 
 async function spotifyToYoutube(spotifyUrl, type, env) {
@@ -239,6 +245,12 @@ async function handleTikTok(url) {
     return await tiktokViaRender(link);
   } catch (e) { /* fall through to the extractors */ }
   return mediaDownload(await tiktokDownload(link));
+}
+
+async function handleInstagram(url) {
+  const link = url.searchParams.get('url');
+  if (!link) return fail(400, 'Missing url parameter');
+  return await instagramViaRender(link);
 }
 
 // A download whose media comes through the worker (its CDN signs the link to
