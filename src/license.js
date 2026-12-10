@@ -43,7 +43,7 @@ function normalizeKey(key) {
 /// (up to maxMachines). Returns { valid, plan, expires, reason? }.
 export async function verifyLicense(key, machineId, env) {
   const k = normalizeKey(key);
-  if (!k.startsWith('JARVIS-') || k.length !== 23) {
+  if (!k.startsWith('JARVIS-') || k.length !== 26) {
     return { valid: false, reason: 'bad key' };
   }
   const raw = await env.LICENSES.get(KEY_PREFIX + k);
