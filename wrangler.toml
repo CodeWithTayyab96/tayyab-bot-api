@@ -5,3 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 DEMO_KEY = "tayyab"
+
+[[kv_namespaces]]
+binding = "LICENSES"
+id = "7a9e90d7fb1f4428b81f8652575ab999"

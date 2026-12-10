@@ -18,6 +18,7 @@ import { githubStalk } from './stalk.js';
 import { bibleVerse, quranAyah } from './religion.js';
 import { fetchLyrics } from './lyrics.js';
 import { youtubeSearch } from './ytsearch.js';
+import { verifyLicense } from './license.js';
 import { svgToPng } from './png.js';
 
 export default {
@@ -45,6 +46,16 @@ export default {
       const usage = getUsage(apikey);
       if (!usage) return fail(401, 'Invalid API key');
       return ok(usage);
+    }
+
+    // Jarvis Pro license check (public: the key itself is the secret).
+    // POST /license/verify { key, machineId } -> { valid, plan, expires }.
+    if (path === '/license/verify') {
+      if (request.method !== 'POST') return fail(405, 'POST only');
+      let body = {};
+      try { body = await request.json(); } catch { return fail(400, 'Bad JSON'); }
+      const out = await verifyLicense(body.key, body.machineId, env);
+      return ok(out);
     }
 
     if (!path.startsWith('/api/')) return fail(404, 'Not found');
