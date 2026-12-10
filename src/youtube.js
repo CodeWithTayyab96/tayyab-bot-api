@@ -1,3 +1,5 @@
+const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
 // The Vision Pro player (VISIONOS, client 101). yt-dlp downloads from this
 // same machine through it today, no login, no poToken, no proxy: the WEB
 // player wants a fresh poToken and ours is a static secret, but VISIONOS
@@ -73,7 +75,7 @@ function chooseFormat(data, type) {
   return result;
 }
 
-async function visionosDownload(videoId, type) {
+async function visionosDownload(videoId, type, target) {
   const { visitorData, cookie } = await watchPageSession(videoId);
 
   const payload = {
@@ -109,12 +111,7 @@ async function visionosDownload(videoId, type) {
     'Origin': 'https://www.youtube.com',
   };
 
-  // Direct, not through the Render proxy: the proxy was added for the
-  // WEB client's datacenter-address check, and VISIONOS answers from a
-  // datacenter address already (proven from this machine). If YouTube
-  // ever treats Cloudflare's addresses differently, route this through
-  // YT_PROXY_URL the same way the WEB player does.
-  const res = await fetch(YT_DIRECT_URL, {
+  const res = await fetch(target, {
     method: 'POST', headers, body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`VisionOS player failed: ${res.status}`);
@@ -124,6 +121,16 @@ async function visionosDownload(videoId, type) {
   }
   return chooseFormat(data, type);
 }
+
+// A failure worth one more try: YouTube rate-limits the watch page (429)
+// and sometimes answers the player with the bot check even for VISIONOS,
+// and both clear on a fresh visit a moment later. A missing URL or an
+// over-long video is final, not worth retrying.
+function isTransientYouTubeError(message) {
+  return /429|bot|Sign in to confirm/i.test(message);
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // InnerTube requests go through the Render proxy (po-token-server) so they
 // leave from that server's address instead of a blocked datacenter address.
@@ -213,19 +220,26 @@ export async function youtubeDownload(url, type, env) {
   const videoId = extractVideoId(url);
   if (!videoId) throw new Error('Invalid YouTube URL');
   // WEB first (it still works when the poToken is fresh), then VISIONOS,
-  // which needs no token at all, only a watch-page visit. The error
-  // names every way that failed, so a dead YouTube is honest, not a
-  // spinner.
+  // which needs no token at all, only a watch-page visit. VISIONOS goes
+  // direct only: the Render proxy answers it with the bot check (it was
+  // built to forward WEB player requests, and Render's address is
+  // flagged for this client). A transient failure gets fresh visits
+  // after a short pause. The error names every way that failed, so a
+  // dead YouTube is honest, not a spinner.
   const errors = [];
   try {
     return await innertubeDownload(videoId, type, env);
   } catch (e) {
     errors.push(e.message);
   }
-  try {
-    return await visionosDownload(videoId, type);
-  } catch (e) {
-    errors.push(e.message);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await visionosDownload(videoId, type, YT_DIRECT_URL);
+    } catch (e) {
+      errors.push(e.message);
+      if (!isTransientYouTubeError(e.message)) break;
+      await sleep(1500);
+    }
   }
   throw new Error(`YouTube download failed: ${errors.join('; ')}`);
 }
