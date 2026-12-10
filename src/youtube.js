@@ -1,4 +1,129 @@
-const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+// The Vision Pro player (VISIONOS, client 101). yt-dlp downloads from this
+// same machine through it today, no login, no poToken, no proxy: the WEB
+// player wants a fresh poToken and ours is a static secret, but VISIONOS
+// answers a plain player request as long as it carries the cookie session
+// and visitorData from a real watch-page visit. That is the whole trick:
+// fetch the watch page first, keep its cookies and visitorData, then ask
+// the player with them.
+const VISIONOS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
+
+// A watch-page visit the way a browser makes it: the cookies YouTube sets
+// and the visitorData in the page, from the same visit.
+async function watchPageSession(videoId) {
+  const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
+    headers: { 'User-Agent': VISIONOS_UA, 'Accept-Language': 'en-US,en;q=0.5' },
+  });
+  if (!res.ok) throw new Error(`Watch page failed: ${res.status}`);
+  const html = await res.text();
+  const visitorData = html.match(/"visitorData":"([^"]+)"/)?.[1] || '';
+  if (!visitorData) throw new Error('No visitorData on watch page');
+  const setCookie = typeof res.headers.getSetCookie === 'function'
+    ? res.headers.getSetCookie()
+    : (res.headers.get('set-cookie') || '').split(/,(?=[^;]+=[^;]+;)/);
+  const cookie = setCookie.map(c => c.split(';')[0].trim()).filter(Boolean).join('; ');
+  return { visitorData, cookie };
+}
+
+// Pick the download URL out of a player reply: the best audio for mp3,
+// the tallest video up to 720p for mp4. Returns the result the API
+// answers with, or throws when the reply holds no playable URL.
+function chooseFormat(data, type) {
+  const title = data.videoDetails?.title || 'Unknown';
+  const thumbnail = data.videoDetails?.thumbnail?.thumbnails?.slice(-1)[0]?.url || '';
+  const durationSec = parseInt(data.videoDetails?.lengthSeconds || '0', 10);
+  if (durationSec > 600) throw new Error('Video exceeds 10-minute limit');
+  const durationStr = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, '0')}`;
+
+  const formats = [
+    ...(data.streamingData?.formats || []),
+    ...(data.streamingData?.adaptiveFormats || []),
+  ];
+
+  let chosen;
+  if (type === 'mp3') {
+    chosen = formats
+      .filter(f => f.mimeType?.startsWith('audio/') && f.url)
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+  } else {
+    chosen = formats
+      .filter(f => f.mimeType?.startsWith('video/') && f.url && (f.height || 0) <= 720)
+      .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0))[0];
+  }
+
+  if (!chosen?.url) throw new Error('YouTube gave no playable URL for this video');
+
+  const result = {
+    title,
+    thumbnail,
+    duration: durationStr,
+    format: type === 'mp3' ? 'mp3' : 'mp4',
+    download: chosen.url,
+    site: 'youtube',
+  };
+  // VISIONOS (and the WEB player when it works) hands out adaptive
+  // streams, so a video is picture-only: no sound track in it. Carry
+  // the best audio URL alongside, so a caller with a merger (the
+  // Jarvis app bundles ffmpeg) can join them into a video with sound.
+  if (type !== 'mp3') {
+    const audio = formats
+      .filter(f => f.mimeType?.startsWith('audio/') && f.url)
+      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    if (audio?.url) result.audio = audio.url;
+  }
+  return result;
+}
+
+async function visionosDownload(videoId, type) {
+  const { visitorData, cookie } = await watchPageSession(videoId);
+
+  const payload = {
+    videoId,
+    context: {
+      client: {
+        clientName: 'VISIONOS',
+        clientVersion: '1.02',
+        deviceMake: 'Apple',
+        deviceModel: 'RealityDevice17,1',
+        userAgent: VISIONOS_UA,
+        osName: 'visionOS',
+        osVersion: '26.5.23O471',
+        hl: 'en',
+        timeZone: 'UTC',
+        utcOffsetMinutes: 0,
+      },
+    },
+    playbackContext: {
+      contentPlaybackContext: { html5Preference: 'HTML5_PREF_WANTS' },
+    },
+    contentCheckOk: true,
+    racyCheckOk: true,
+  };
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'User-Agent': VISIONOS_UA,
+    'Cookie': cookie,
+    'X-Youtube-Client-Name': '101',
+    'X-Youtube-Client-Version': '1.02',
+    'X-Goog-Visitor-Id': visitorData,
+    'Origin': 'https://www.youtube.com',
+  };
+
+  // Direct, not through the Render proxy: the proxy was added for the
+  // WEB client's datacenter-address check, and VISIONOS answers from a
+  // datacenter address already (proven from this machine). If YouTube
+  // ever treats Cloudflare's addresses differently, route this through
+  // YT_PROXY_URL the same way the WEB player does.
+  const res = await fetch(YT_DIRECT_URL, {
+    method: 'POST', headers, body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(`VisionOS player failed: ${res.status}`);
+  const data = await res.json();
+  if (data.playabilityStatus?.status && data.playabilityStatus.status !== 'OK') {
+    throw new Error(data.playabilityStatus.reason || 'Video not available');
+  }
+  return chooseFormat(data, type);
+}
 
 // InnerTube requests go through the Render proxy (po-token-server) so they
 // leave from that server's address instead of a blocked datacenter address.
@@ -79,43 +204,7 @@ async function innertubeDownload(videoId, type, env) {
   }
   if (!data) throw new Error(why || 'Video not available');
 
-  const title = data.videoDetails?.title || 'Unknown';
-  const thumbnail = data.videoDetails?.thumbnail?.thumbnails?.slice(-1)[0]?.url || '';
-  const durationSec = parseInt(data.videoDetails?.lengthSeconds || '0', 10);
-  if (durationSec > 600) throw new Error('Video exceeds 10-minute limit');
-  const durationStr = `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, '0')}`;
-
-  const formats = [
-    ...(data.streamingData?.formats || []),
-    ...(data.streamingData?.adaptiveFormats || []),
-  ];
-
-  let chosen;
-  if (type === 'mp3') {
-    chosen = formats
-      .filter(f => f.mimeType?.startsWith('audio/') && f.url)
-      .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-  } else {
-    chosen = formats
-      .filter(f => f.mimeType?.startsWith('video/') && f.url && (f.height || 0) <= 720)
-      .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bitrate || 0) - (a.bitrate || 0))[0];
-  }
-
-  if (!chosen?.url) {
-    // Since late 2025 the WEB player lists its formats with no URL at all
-    // (it wants a poToken, or hands out signed URLs the player's own
-    // JavaScript unlocks), so there is nothing to download from.
-    throw new Error('YouTube gave no playable URL for this video');
-  }
-
-  return {
-    title,
-    thumbnail,
-    duration: durationStr,
-    format: type === 'mp3' ? 'mp3' : 'mp4',
-    download: chosen.url,
-    site: 'youtube',
-  };
+  return chooseFormat(data, type);
 }
 
 // SaveTube, the old second way, is gone: savetube.vip forwards to
@@ -123,9 +212,20 @@ async function innertubeDownload(videoId, type, env) {
 export async function youtubeDownload(url, type, env) {
   const videoId = extractVideoId(url);
   if (!videoId) throw new Error('Invalid YouTube URL');
+  // WEB first (it still works when the poToken is fresh), then VISIONOS,
+  // which needs no token at all, only a watch-page visit. The error
+  // names every way that failed, so a dead YouTube is honest, not a
+  // spinner.
+  const errors = [];
   try {
     return await innertubeDownload(videoId, type, env);
   } catch (e) {
-    throw new Error(`YouTube download failed: ${e.message}`);
+    errors.push(e.message);
   }
+  try {
+    return await visionosDownload(videoId, type);
+  } catch (e) {
+    errors.push(e.message);
+  }
+  throw new Error(`YouTube download failed: ${errors.join('; ')}`);
 }
