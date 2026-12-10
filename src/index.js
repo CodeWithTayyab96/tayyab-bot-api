@@ -2,7 +2,7 @@ import { authenticate, getUsage } from './auth.js';
 import { ok, fail } from './response.js';
 import { getFile, putFile, cleanup } from './filestore.js';
 import { youtubeDownload, isYouTubeUrl } from './youtube.js';
-import { tiktokDownload } from './tiktok.js';
+import { tiktokDownload, tiktokViaRender } from './tiktok.js';
 import { mediaFrom, fileName } from './media.js';
 import { socialDownload, detectSite } from './social.js';
 import { aiChat } from './ai.js';
@@ -229,6 +229,12 @@ async function handleYtMp4(url, env) {
 async function handleTikTok(url) {
   const link = url.searchParams.get('url');
   if (!link) return fail(400, 'Missing url parameter');
+  // Render downloads the bytes with yt-dlp first (TikTok's CDN needs the
+  // session cookies and Referer that only yt-dlp sends). If Render is
+  // unavailable, fall back to the URL extractors.
+  try {
+    return await tiktokViaRender(link);
+  } catch (e) { /* fall through to the extractors */ }
   return mediaDownload(await tiktokDownload(link));
 }
 

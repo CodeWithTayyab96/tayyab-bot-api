@@ -1,5 +1,38 @@
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+// The Render po-token server downloads the TikTok video with yt-dlp and
+// streams the bytes back. TikTok's CDN needs the session cookies and
+// Referer that only yt-dlp sends, so a bare media URL answers 403 even
+// from a good address. Doing the whole download on Render is what works.
+const RENDER_YTDLP_DOWNLOAD_URL = 'https://po-token-server.onrender.com/ytdlp-download';
+
+// Download the TikTok video through Render's yt-dlp. Returns a Response
+// streaming the bytes (with X-Title / X-Thumbnail), or throws.
+export async function tiktokViaRender(url) {
+  const res = await fetch(RENDER_YTDLP_DOWNLOAD_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, type: 'video' }),
+  });
+  if (!res.ok || !res.body) {
+    let msg = `Render download failed: ${res.status}`;
+    try {
+      const j = await res.json();
+      if (j.error) msg = j.error;
+    } catch { /* not JSON: keep the status */ }
+    throw new Error(msg);
+  }
+  const headers = new Headers();
+  const type = res.headers.get('Content-Type') || 'video/mp4';
+  headers.set('Content-Type', type);
+  for (const name of ['Content-Disposition', 'X-Title', 'X-Thumbnail', 'Content-Length']) {
+    const value = res.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  headers.set('Cache-Control', 'no-store');
+  return new Response(res.body, { headers });
+}
+
 function validateTikTokUrl(url) {
   try {
     const u = new URL(url);
