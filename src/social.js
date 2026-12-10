@@ -1,5 +1,11 @@
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+// X video extraction runs on the Render po-token server, which has yt-dlp
+// (twitsave.com now renders its result with JavaScript, so the video link
+// is no longer in the page it serves). POST { url, type: 'video' } and it
+// answers { title, thumbnail, duration, download, format, site: 'x' }.
+const RENDER_YTDLP_URL = 'https://po-token-server.onrender.com/ytdlp';
+
 export function detectSite(url) {
   try {
     const host = new URL(url).hostname.toLowerCase();
@@ -62,22 +68,25 @@ export function xMediaUrl(html) {
 }
 
 async function xDownload(url) {
-  const apiUrl = `https://twitsave.com/info?url=${encodeURIComponent(url)}`;
-  const res = await fetch(apiUrl, {
-    headers: { 'User-Agent': BROWSER_UA },
+  const res = await fetch(RENDER_YTDLP_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, type: 'video', client: 'default' }),
   });
-
-  if (!res.ok) throw new Error(`X/Twitter API failed: ${res.status}`);
-  const html = await res.text();
-
-  const found = xMediaUrl(html);
-  if (!found) throw new Error('Could not extract X/Twitter video URL');
+  let data;
+  try {
+    data = await res.json();
+  } catch {
+    throw new Error(`X/Twitter API failed: ${res.status}`);
+  }
+  if (!res.ok || data.error) throw new Error(data.error || `X/Twitter API failed: ${res.status}`);
+  if (!data.download) throw new Error('Could not extract X/Twitter video URL');
 
   return {
-    title: 'X Post Video',
-    thumbnail: '',
+    title: data.title || 'X Post Video',
+    thumbnail: data.thumbnail || '',
     type: 'video',
-    download: found,
+    download: data.download,
     site: 'x',
   };
 }
