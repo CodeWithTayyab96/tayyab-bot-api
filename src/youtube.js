@@ -10,18 +10,30 @@ const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const VISIONOS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 
 // A watch-page visit the way a browser makes it: the cookies YouTube sets
-// and the visitorData in the page, from the same visit.
+// and the visitorData in the page, from the same visit. The visit goes
+// through the Render /ytfetch endpoint first, so it leaves from the
+// URnetwork residential exit instead of Cloudflare's flagged address,
+// and falls back to a direct visit when that route is down.
 async function watchPageSession(videoId) {
-  const res = await fetch(`https://www.youtube.com/watch?v=${videoId}`, {
-    headers: { 'User-Agent': VISIONOS_UA, 'Accept-Language': 'en-US,en;q=0.5' },
-  });
-  if (!res.ok) throw new Error(`Watch page failed: ${res.status}`);
-  const html = await res.text();
+  const url = `https://www.youtube.com/watch?v=${videoId}`;
+  const headers = { 'User-Agent': VISIONOS_UA, 'Accept-Language': 'en-US,en;q=0.5' };
+  let html = '';
+  let setCookie = [];
+  try {
+    const r = await viaRenderYtFetch(url, 'GET', headers, null);
+    if (r.status !== 200) throw new Error(`Watch page failed: ${r.status}`);
+    html = r.body || '';
+    setCookie = r.headers['set-cookie'] || [];
+  } catch (e) {
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`Watch page failed: ${res.status}`);
+    html = await res.text();
+    setCookie = typeof res.headers.getSetCookie === 'function'
+      ? res.headers.getSetCookie()
+      : (res.headers.get('set-cookie') || '').split(/,(?=[^;]+=[^;]+;)/);
+  }
   const visitorData = html.match(/"visitorData":"([^"]+)"/)?.[1] || '';
   if (!visitorData) throw new Error('No visitorData on watch page');
-  const setCookie = typeof res.headers.getSetCookie === 'function'
-    ? res.headers.getSetCookie()
-    : (res.headers.get('set-cookie') || '').split(/,(?=[^;]+=[^;]+;)/);
   const cookie = setCookie.map(c => c.split(';')[0].trim()).filter(Boolean).join('; ');
   return { visitorData, cookie };
 }
@@ -111,11 +123,22 @@ async function visionosDownload(videoId, type, session) {
     'Origin': 'https://www.youtube.com',
   };
 
-  const res = await fetch(YT_DIRECT_URL, {
-    method: 'POST', headers, body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error(`VisionOS player failed: ${res.status}`);
-  const data = await res.json();
+  // The player call goes through the Render /ytfetch endpoint first, so
+  // it leaves from the URnetwork residential exit, and falls back to a
+  // direct call when that route is down.
+  const body = JSON.stringify(payload);
+  let data;
+  try {
+    const r = await viaRenderYtFetch(YT_DIRECT_URL, 'POST', headers, body);
+    if (r.status !== 200) throw new Error(`VisionOS player failed: ${r.status}`);
+    data = JSON.parse(r.body);
+  } catch (e) {
+    const res = await fetch(YT_DIRECT_URL, {
+      method: 'POST', headers, body,
+    });
+    if (!res.ok) throw new Error(`VisionOS player failed: ${res.status}`);
+    data = await res.json();
+  }
   if (data.playabilityStatus?.status && data.playabilityStatus.status !== 'OK') {
     throw new Error(data.playabilityStatus.reason || 'Video not available');
   }
@@ -137,6 +160,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // DNS on the proxy is resolved via Cloudflare 1.1.1.1.
 const YT_PROXY_URL = 'https://po-token-server.onrender.com/youtubei';
 const YT_DIRECT_URL = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+
+// /ytfetch forwards one YouTube watch-page or player request through the
+// Render server, which routes it via the URnetwork residential proxy when
+// configured. It answers { status, headers, body } so the caller keeps
+// the cookies and the page, exactly as a direct visit would give them.
+const YT_FETCH_URL = 'https://po-token-server.onrender.com/ytfetch';
+async function viaRenderYtFetch(url, method, headers, body) {
+  const res = await fetch(YT_FETCH_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, method, headers, body }),
+  });
+  if (!res.ok) throw new Error(`ytfetch failed: ${res.status}`);
+  return res.json();
+}
 
 function extractVideoId(url) {
   try {
@@ -221,14 +259,14 @@ export async function youtubeDownload(url, type, env) {
   if (!videoId) throw new Error('Invalid YouTube URL');
   // WEB first (it still works when the poToken is fresh), then VISIONOS,
   // which needs no token at all, only a watch-page visit. VISIONOS goes
-  // direct only: the Render proxy answers it with the bot check (it was
-  // built to forward WEB player requests, and Render's address is
-  // flagged for this client). One watch-page visit serves every
-  // VISIONOS attempt: the watch page is what YouTube rate-limits (429),
-  // so a fresh visit per attempt trips the throttle faster than the
-  // retries help. A transient failure gets fresh player tries on the
-  // same visit after a short pause. The error names every way that
-  // failed, so a dead YouTube is honest, not a spinner.
+  // through the Render /ytfetch endpoint first, so both the watch-page
+  // visit and the player call leave from the URnetwork residential exit,
+  // and each falls back to direct when that route is down. One watch-page
+  // visit serves every VISIONOS attempt: the watch page is what YouTube
+  // rate-limits (429), so a fresh visit per attempt trips the throttle
+  // faster than the retries help. A transient failure gets fresh player
+  // tries on the same visit after a short pause. The error names every
+  // way that failed, so a dead YouTube is honest, not a spinner.
   const errors = [];
   try {
     return await innertubeDownload(videoId, type, env);
