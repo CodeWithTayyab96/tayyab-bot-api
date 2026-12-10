@@ -166,6 +166,9 @@ async function handleDownload(url, env) {
   const host = (() => { try { return new URL(link).hostname.toLowerCase(); } catch { return ''; } })();
 
   if (host.includes('tiktok.com')) {
+    try {
+      return await tiktokViaRender(link);
+    } catch (e) { /* fall through to the extractors */ }
     const result = await tiktokDownload(link);
     return mediaDownload(result);
   }
