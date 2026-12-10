@@ -232,13 +232,13 @@ export async function youtubeDownload(url, type, env) {
   } catch (e) {
     errors.push(e.message);
   }
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     try {
       return await visionosDownload(videoId, type, YT_DIRECT_URL);
     } catch (e) {
       errors.push(e.message);
       if (!isTransientYouTubeError(e.message)) break;
-      await sleep(1500);
+      await sleep(1000);
     }
   }
   throw new Error(`YouTube download failed: ${errors.join('; ')}`);
