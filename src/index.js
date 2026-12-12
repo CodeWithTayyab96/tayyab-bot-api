@@ -18,7 +18,7 @@ import { githubStalk } from './stalk.js';
 import { bibleVerse, quranAyah } from './religion.js';
 import { fetchLyrics } from './lyrics.js';
 import { youtubeSearch } from './ytsearch.js';
-import { verifyLicense } from './license.js';
+import { verifyLicense, createOrder } from './license.js';
 import { svgToPng } from './png.js';
 
 export default {
@@ -56,6 +56,34 @@ export default {
       try { body = await request.json(); } catch { return fail(400, 'Bad JSON'); }
       const out = await verifyLicense(body.key, body.machineId, env);
       return ok(out);
+    }
+
+    // Jarvis Pro order form (public: anyone may order; payment is confirmed
+    // by hand and the key is emailed after). The landing page POSTs JSON
+    // cross-origin, so this route answers CORS preflight for the page's
+    // Vercel origins. POST /license/order { name, email, plan, message,
+    // website } -> { received }.
+    if (path === '/license/order') {
+      const cors = orderCorsHeaders(request);
+      if (request.method === 'OPTIONS') {
+        return new Response(null, { status: 204, headers: cors });
+      }
+      if (request.method !== 'POST') {
+        return orderJson(405, { received: false, reason: 'POST only' }, cors);
+      }
+      const len = parseInt(request.headers.get('Content-Length') || '0', 10) || 0;
+      if (len > 16384) {
+        return orderJson(400, { received: false, reason: 'order too large' }, cors);
+      }
+      let body = {};
+      try { body = await request.json(); } catch {
+        return orderJson(400, { received: false, reason: 'bad JSON' }, cors);
+      }
+      const ip = request.headers.get('CF-Connecting-IP') || '';
+      const out = await createOrder(body, env, ip);
+      const result = { received: out.received };
+      if (out.reason) result.reason = out.reason;
+      return orderJson(out.httpStatus || (out.received ? 200 : 400), result, cors);
     }
 
     if (!path.startsWith('/api/')) return fail(404, 'Not found');
@@ -123,6 +151,35 @@ export default {
 };
 
 // --- Shared helpers ---
+
+// CORS for the Pro order form: only the landing page's Vercel origins
+// (production, the two aliases, and preview deployments of the project).
+const ORDER_ORIGINS = new Set([
+  'https://jarvis-app-king9896s-projects.vercel.app',
+  'https://jarvis-app-delta-six.vercel.app',
+  'https://jarvis-app-git-main-king9896s-projects.vercel.app',
+]);
+
+function orderCorsHeaders(request) {
+  const origin = request.headers.get('Origin') || '';
+  const allowed = ORDER_ORIGINS.has(origin) ||
+    /^https:\/\/[a-z0-9-]+-king9896s-projects\.vercel\.app$/.test(origin);
+  const headers = {
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Max-Age': '86400',
+    'Vary': 'Origin',
+  };
+  if (allowed) headers['Access-Control-Allow-Origin'] = origin;
+  return headers;
+}
+
+function orderJson(status, result, cors) {
+  return Response.json(
+    { status, success: status < 400, result },
+    { status, headers: cors },
+  );
+}
 
 async function respondWithSvg(svg, url, baseUrl) {
   const jsonMode = url.searchParams.get('json') === '1';
