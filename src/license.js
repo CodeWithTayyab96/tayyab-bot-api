@@ -12,6 +12,11 @@
 //   status: "active" | "revoked"
 //   expires: ISO date string, or null for lifetime
 //   machines: machine ids the key has been used on (max maxMachines)
+//
+// Keys bought on Gumroad are verified in gumroad.js instead; this module
+// routes by key shape and keeps the own-key path unchanged.
+
+import { verifyGumroadLicense } from './gumroad.js';
 
 const KEY_PREFIX = 'license:';
 const MAX_MACHINES_DEFAULT = 2;
@@ -44,7 +49,10 @@ function normalizeKey(key) {
 export async function verifyLicense(key, machineId, env) {
   const k = normalizeKey(key);
   if (!k.startsWith('JARVIS-') || k.length !== 26) {
-    return { valid: false, reason: 'bad key' };
+    // Not an own-issued key: a Gumroad license key from the Jarvis
+    // membership. Gumroad keys are case-sensitive in principle and the
+    // app already uppercases input, so pass the trimmed original through.
+    return verifyGumroadLicense(String(key || '').trim(), machineId, env);
   }
   const raw = await env.LICENSES.get(KEY_PREFIX + k);
   if (!raw) return { valid: false, reason: 'unknown key' };

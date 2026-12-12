@@ -5,6 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 DEMO_KEY = "tayyab"
+GUMROAD_PRODUCT_ID = "I83Wmeh_oDWXU0T-Lt1T_w=="
 
 [[kv_namespaces]]
 binding = "LICENSES"
