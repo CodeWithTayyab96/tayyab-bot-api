@@ -19,6 +19,7 @@ import { bibleVerse, quranAyah } from './religion.js';
 import { fetchLyrics } from './lyrics.js';
 import { youtubeSearch } from './ytsearch.js';
 import { verifyLicense, createOrder } from './license.js';
+import { polarWebhook } from './polar.js';
 import { svgToPng } from './png.js';
 
 export default {
@@ -84,6 +85,13 @@ export default {
       const result = { received: out.received };
       if (out.reason) result.reason = out.reason;
       return orderJson(out.httpStatus || (out.received ? 200 : 400), result, cors);
+    }
+
+    // Polar billing webhook (server-to-server, signature-verified in
+    // polar.js). Issues/revokes Jarvis Pro keys as subscriptions change.
+    // 503 until POLAR_WEBHOOK_SECRET is set on the Worker.
+    if (path === '/license/polar-webhook') {
+      return polarWebhook(request, env);
     }
 
     if (!path.startsWith('/api/')) return fail(404, 'Not found');
