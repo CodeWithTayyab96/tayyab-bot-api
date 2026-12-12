@@ -2,8 +2,11 @@ import { authenticate, getUsage } from './auth.js';
 import { ok, fail } from './response.js';
 import { getFile, putFile, cleanup } from './filestore.js';
 import { youtubeDownload, isYouTubeUrl } from './youtube.js';
-import { tiktokDownload } from './tiktok.js';
+import { tiktokDownload, tiktokViaRender } from './tiktok.js';
+import { instagramViaRender } from './instagram.js';
+import { mediaFrom, fileName } from './media.js';
 import { socialDownload, detectSite } from './social.js';
+import { parseTikTokUrl, parseInstagramUrl, parseSpotifyUrl, resolveSpotifyUrl } from './download-url.js';
 import { aiChat } from './ai.js';
 import { textToSpeech } from './tts.js';
 import { generateQrSvg } from './qr.js';
@@ -125,6 +128,7 @@ export default {
       if (path === '/api/download/ytaudio') return await handleYtAudio(url, env);
       if (path === '/api/download/ytmp4') return await handleYtMp4(url, env);
       if (path === '/api/download/tiktok') return await handleTikTok(url);
+      if (path === '/api/download/instagram') return await handleInstagram(url);
       if (path === '/api/download/spotify') return await handleSpotify(url, env);
       if (path === '/api/download/ytsearch') return await handleYtSearch(url);
 
@@ -258,16 +262,18 @@ async function handleDownload(url, env) {
     return ok(result);
   }
 
-  const host = (() => { try { return new URL(link).hostname.toLowerCase(); } catch { return ''; } })();
-
-  if (host.includes('tiktok.com')) {
-    const result = await tiktokDownload(link);
-    return ok(result);
+  if (parseTikTokUrl(link)) {
+    try {
+      return await tiktokViaRender(link);
+    } catch (e) { /* fall through to the extractors */ }
+    return mediaDownload(await tiktokDownload(link));
   }
 
-  if (host.includes('spotify.com')) {
-    const m = link.match(/track\/([a-zA-Z0-9]+)/);
-    if (!m) return fail(400, 'Invalid Spotify URL — only tracks are supported');
+  if (parseInstagramUrl(link)) {
+    return await instagramViaRender(link);
+  }
+
+  if (parseSpotifyUrl(link)) {
     const spotifyResult = await spotifyToYoutube(link, type, env);
     return ok(spotifyResult);
   }
@@ -283,7 +289,9 @@ async function handleDownload(url, env) {
 }
 
 async function spotifyToYoutube(spotifyUrl, type, env) {
-  const pageRes = await fetch(spotifyUrl, {
+  // spotify.link share links resolve to the canonical track page first.
+  const trackUrl = await resolveSpotifyUrl(spotifyUrl);
+  const pageRes = await fetch(trackUrl, {
     headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
     redirect: 'follow',
   });
@@ -324,15 +332,40 @@ async function handleYtMp4(url, env) {
 async function handleTikTok(url) {
   const link = url.searchParams.get('url');
   if (!link) return fail(400, 'Missing url parameter');
-  const result = await tiktokDownload(link);
-  return ok(result);
+  // Render downloads the bytes with yt-dlp first (TikTok's CDN needs the
+  // session cookies and Referer that only yt-dlp sends). If Render is
+  // unavailable, fall back to the URL extractors.
+  try {
+    return await tiktokViaRender(link);
+  } catch (e) { /* fall through to the extractors */ }
+  return mediaDownload(await tiktokDownload(link));
+}
+
+async function handleInstagram(url) {
+  const link = url.searchParams.get('url');
+  if (!link) return fail(400, 'Missing url parameter');
+  return await instagramViaRender(link);
+}
+
+// A download whose media comes through the worker (its CDN signs the link to
+// the worker's own request): the video itself, the title and thumbnail in
+// X-Title (percent-encoded) and X-Thumbnail, its name in Content-Disposition.
+async function mediaDownload(result) {
+  const ext = result.type === 'audio' ? 'mp3' : 'mp4';
+  const { response, error } = await mediaFrom(result.urls || [result.download], {
+    title: result.title,
+    thumbnail: result.thumbnail,
+    filename: fileName(result.title, ext),
+    contentType: result.type === 'audio' ? 'audio/mpeg' : 'video/mp4',
+  });
+  if (response) return response;
+  return fail(502, `Could not fetch the media: ${error}`);
 }
 
 async function handleSpotify(url, env) {
   const link = url.searchParams.get('url');
   if (!link) return fail(400, 'Missing url parameter');
-  const m = link.match(/track\/([a-zA-Z0-9]+)/);
-  if (!m) return fail(400, 'Invalid Spotify URL — only tracks are supported');
+  if (!parseSpotifyUrl(link)) return fail(400, 'Invalid Spotify URL — only tracks are supported');
   const type = url.searchParams.get('type') || 'mp3';
   const result = await spotifyToYoutube(link, type, env);
   return ok(result);

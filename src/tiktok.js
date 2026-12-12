@@ -1,29 +1,50 @@
+import { parseTikTokUrl, resolveTikTokUrl } from './download-url.js';
+
 const BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-function validateTikTokUrl(url) {
-  try {
-    const u = new URL(url);
-    if (u.hostname.includes('tiktok.com')) return;
-  } catch { /* ignore */ }
-  throw new Error('Invalid TikTok URL');
-}
+// The Render po-token server downloads the TikTok video with yt-dlp and
+// streams the bytes back. TikTok's CDN needs the session cookies and
+// Referer that only yt-dlp sends, so a bare media URL answers 403 even
+// from a good address. Doing the whole download on Render is what works.
+const RENDER_YTDLP_DOWNLOAD_URL = 'https://po-token-server.onrender.com/ytdlp-download';
 
-async function resolveUrl(url) {
-  const u = new URL(url);
-  if (u.hostname === 'vt.tiktok.com' || u.hostname === 'vm.tiktok.com' || !url.includes('/video/')) {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': BROWSER_UA },
-      redirect: 'follow',
-    });
-    return res.url;
+// Download the TikTok video through Render's yt-dlp. Returns a Response
+// streaming the bytes (with X-Title / X-Thumbnail), or throws.
+export async function tiktokViaRender(url, fetchImpl = fetch) {
+  const parsed = parseTikTokUrl(url);
+  if (!parsed) throw new Error('Invalid TikTok URL');
+  let target = parsed.url;
+  if (parsed.needsResolve) {
+    // yt-dlp follows short links itself, so a failed resolve here is
+    // not fatal: hand Render the original link.
+    try { target = await resolveTikTokUrl(url, fetchImpl); } catch { /* keep short link */ }
   }
-  return url;
+  const res = await fetchImpl(RENDER_YTDLP_DOWNLOAD_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: target, type: 'video' }),
+  });
+  if (!res.ok || !res.body) {
+    let msg = `Render download failed: ${res.status}`;
+    try {
+      const j = await res.json();
+      if (j.error) msg = j.error;
+    } catch { /* not JSON: keep the status */ }
+    throw new Error(msg);
+  }
+  const headers = new Headers();
+  const type = res.headers.get('Content-Type') || 'video/mp4';
+  headers.set('Content-Type', type);
+  for (const name of ['Content-Disposition', 'X-Title', 'X-Thumbnail', 'Content-Length']) {
+    const value = res.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  headers.set('Cache-Control', 'no-store');
+  return new Response(res.body, { headers });
 }
 
-async function directExtract(url) {
-  const resolved = await resolveUrl(url);
-
-  const res = await fetch(resolved, {
+async function directExtract(resolved, fetchImpl = fetch) {
+  const res = await fetchImpl(resolved, {
     headers: {
       'User-Agent': BROWSER_UA,
       'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -63,9 +84,9 @@ async function directExtract(url) {
   };
 }
 
-async function tikwmDownload(url) {
+async function tikwmDownload(url, fetchImpl = fetch) {
   const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}`;
-  const res = await fetch(apiUrl, {
+  const res = await fetchImpl(apiUrl, {
     headers: {
       'User-Agent': BROWSER_UA,
       'Accept': 'application/json',
@@ -98,16 +119,38 @@ async function tikwmDownload(url) {
   };
 }
 
-export async function tiktokDownload(url) {
-  validateTikTokUrl(url);
+// The video's details and where its bytes are, best first: the direct page's
+// signed CDN link (only the worker's own request can fetch it, hence the
+// caller gets the streamed bytes, not this link), then TikWM's. Every
+// extractor that succeeds contributes its link, so the handler streams
+// `urls` in order: a link that answers 403 on the worker's fetch falls
+// through to the next one instead of failing the download.
+export async function tiktokDownload(url, fetchImpl = fetch) {
+  const parsed = parseTikTokUrl(url);
+  if (!parsed) throw new Error('Invalid TikTok URL');
 
-  try {
-    return await directExtract(url);
-  } catch (e) {
+  // Short links (vm./vt./ /t/) resolve to the canonical video URL once,
+  // so both extractors see the same link a browser would land on.
+  let resolved = parsed.url;
+  if (parsed.needsResolve) {
     try {
-      return await tikwmDownload(url);
-    } catch (e2) {
-      throw new Error(`TikTok download failed. Direct: ${e.message}; TikWM: ${e2.message}`);
+      resolved = await resolveTikTokUrl(url, fetchImpl);
+    } catch {
+      resolved = null; // TikWM can still try the short link itself.
     }
   }
+  if (!resolved) return tikwmDownload(parsed.url, fetchImpl);
+
+  const errors = [];
+  const found = [];
+  for (const extract of [directExtract, tikwmDownload]) {
+    try {
+      found.push(await extract(resolved, fetchImpl));
+    } catch (e) {
+      errors.push(e.message);
+    }
+  }
+  if (!found.length) throw new Error(`TikTok download failed. ${errors.join('; ')}`);
+  const first = found[0];
+  return { ...first, urls: found.map(f => f.download) };
 }
