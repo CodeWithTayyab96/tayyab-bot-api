@@ -67,18 +67,17 @@ export function mapGumroadPurchase(purchase, now = new Date()) {
   return { valid: true, plan, expires };
 }
 
-async function sha256Hex(text) {
+export async function sha256Hex(text) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/// Verify a Gumroad license key for one machine. Binds the machine on
-/// first valid use (up to MAX_MACHINES). Returns { valid, plan, expires }
-/// or { valid: false, reason }.
-export async function verifyGumroadLicense(key, machineId, env, fetchImpl = fetch) {
+/// Look a Gumroad key up without binding any machine. Returns
+/// { ok: true, purchase } or { ok: false, reason }.
+export async function lookupGumroadPurchase(key, env, fetchImpl = fetch) {
   const k = String(key || '').trim();
   if (k.length < 8 || k.length > 200 || /\s/.test(k)) {
-    return { valid: false, reason: 'bad key' };
+    return { ok: false, reason: 'bad key' };
   }
   const productId = (env && env.GUMROAD_PRODUCT_ID) || DEFAULT_PRODUCT_ID;
   let data;
@@ -92,13 +91,27 @@ export async function verifyGumroadLicense(key, machineId, env, fetchImpl = fetc
         increment_uses_count: 'false',
       }).toString(),
     });
-    if (res.status === 404) return { valid: false, reason: 'unknown key' };
+    if (res.status === 404) return { ok: false, reason: 'unknown key' };
     data = await res.json().catch(() => null);
-    if (!res.ok || !data) return { valid: false, reason: 'verification unavailable' };
+    if (!res.ok || !data) return { ok: false, reason: 'verification unavailable' };
   } catch {
-    return { valid: false, reason: 'verification unavailable' };
+    return { ok: false, reason: 'verification unavailable' };
   }
-  if (!data.success) return { valid: false, reason: 'unknown key' };
+  if (!data.success) return { ok: false, reason: 'unknown key' };
+  return { ok: true, purchase: data.purchase || {} };
+}
+
+export const GUMROAD_KV_PREFIX = KV_PREFIX;
+export const GUMROAD_MAX_MACHINES = MAX_MACHINES;
+
+/// Verify a Gumroad license key for one machine. Binds the machine on
+/// first valid use (up to MAX_MACHINES). Returns { valid, plan, expires }
+/// or { valid: false, reason }.
+export async function verifyGumroadLicense(key, machineId, env, fetchImpl = fetch) {
+  const k = String(key || '').trim();
+  const looked = await lookupGumroadPurchase(k, env, fetchImpl);
+  if (!looked.ok) return { valid: false, reason: looked.reason };
+  const data = { purchase: looked.purchase };
 
   const mapped = mapGumroadPurchase(data.purchase);
   if (!mapped.valid) return mapped;

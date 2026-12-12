@@ -19,6 +19,7 @@ import { bibleVerse, quranAyah } from './religion.js';
 import { fetchLyrics } from './lyrics.js';
 import { youtubeSearch } from './ytsearch.js';
 import { verifyLicense, createOrder } from './license.js';
+import { licensePro, licenseStatus, resetMachines } from './selfservice.js';
 import { polarWebhook } from './polar.js';
 import { svgToPng } from './png.js';
 
@@ -56,6 +57,25 @@ export default {
       let body = {};
       try { body = await request.json(); } catch { return fail(400, 'Bad JSON'); }
       const out = await verifyLicense(body.key, body.machineId, env);
+      return ok(out);
+    }
+
+    // Buyer self-service (public: key is the credential; reset also
+    // needs the purchase email as proof, rate-limited per IP).
+    // POST /license/pro { key } -> { pro, plan, expires }
+    // POST /license/status { key } -> { valid, plan, expires,
+    //   machinesUsed, maxMachines, source }
+    // POST /license/reset-machines { key, email } -> { reset }
+    if (path === '/license/pro' || path === '/license/status'
+        || path === '/license/reset-machines') {
+      if (request.method !== 'POST') return fail(405, 'POST only');
+      let body = {};
+      try { body = await request.json(); } catch { return fail(400, 'Bad JSON'); }
+      if (path === '/license/pro') return ok(await licensePro(body.key, env));
+      if (path === '/license/status') return ok(await licenseStatus(body.key, env));
+      const ip = request.headers.get('CF-Connecting-IP') || '';
+      const out = await resetMachines(body.key, body.email, env, ip);
+      if (out.httpStatus) return fail(out.httpStatus, out.reason);
       return ok(out);
     }
 
