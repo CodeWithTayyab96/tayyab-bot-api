@@ -140,6 +140,8 @@ th{color:#94a3b8}
 <li>Header: <code>X-API-Key: YOUR_KEY</code></li>
 </ul>
 <p>Demo key: <code>tayyab</code></p>
+<p>Jarvis Pro license keys (the Gumroad membership key, or an own-issued
+<code>JARVIS-</code> key) also work as API keys, with higher limits.</p>
 <p>Invalid or missing key returns <code>401</code>:</p>
 <pre>{ "status": 401, "success": false, "result": { "error": "Invalid API key" } }</pre>
 
@@ -150,6 +152,8 @@ th{color:#94a3b8}
 <tr><td>Per hour</td><td>300</td></tr>
 <tr><td>Per day</td><td>3,000</td></tr>
 </table>
+<p>Jarvis Pro keys: 60 per minute, 1,000 per hour, 10,000 per day,
+counted per key.</p>
 <p>Exceeding a limit returns <code>429</code>.</p>
 
 <h2>Response Format</h2>

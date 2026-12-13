@@ -80,6 +80,37 @@ export async function verifyLicense(key, machineId, env) {
   return { valid: true, plan: rec.plan, expires: rec.expires || null };
 }
 
+/// Check an own-issued key without binding any machine (API-key use:
+/// downloads). Same record rules as verifyLicense, no writes.
+/// Returns { valid, plan, expires } or { valid: false, reason }.
+export async function checkOwnLicense(key, env) {
+  const k = normalizeKey(key);
+  if (!k.startsWith('JARVIS-') || k.length !== 26) {
+    return { valid: false, reason: 'unknown key' };
+  }
+  if (!env || !env.LICENSES) {
+    return { valid: false, reason: 'verification unavailable' };
+  }
+  let raw;
+  try {
+    raw = await env.LICENSES.get(KEY_PREFIX + k);
+  } catch {
+    return { valid: false, reason: 'verification unavailable' };
+  }
+  if (!raw) return { valid: false, reason: 'unknown key' };
+  let rec;
+  try {
+    rec = JSON.parse(raw);
+  } catch {
+    return { valid: false, reason: 'bad record' };
+  }
+  if (rec.status !== 'active') return { valid: false, reason: 'revoked' };
+  if (rec.expires && new Date(rec.expires) <= new Date()) {
+    return { valid: false, reason: 'expired' };
+  }
+  return { valid: true, plan: rec.plan, expires: rec.expires || null };
+}
+
 // --- Pro orders (from the landing page order form) ---
 //
 // Anyone may place an order; payment is confirmed by hand and the key is

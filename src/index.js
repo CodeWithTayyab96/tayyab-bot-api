@@ -48,8 +48,11 @@ export default {
     if (path === '/api/usage') {
       const apikey = url.searchParams.get('apikey') || request.headers.get('X-API-Key');
       if (!apikey) return fail(401, 'Missing API key');
-      const usage = getUsage(apikey);
+      const usage = await getUsage(apikey, env);
       if (!usage) return fail(401, 'Invalid API key');
+      if (usage.unavailable) {
+        return fail(503, 'License verification unavailable, try again');
+      }
       return ok(usage);
     }
 
@@ -119,7 +122,7 @@ export default {
 
     if (!path.startsWith('/api/')) return fail(404, 'Not found');
 
-    const auth = authenticate(request);
+    const auth = await authenticate(request, env);
     if (!auth.ok) return fail(auth.status, auth.error);
 
     try {

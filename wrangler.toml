@@ -10,3 +10,7 @@ GUMROAD_PRODUCT_ID = "I83Wmeh_oDWXU0T-Lt1T_w=="
 [[kv_namespaces]]
 binding = "LICENSES"
 id = "7a9e90d7fb1f4428b81f8652575ab999"
+
+[[kv_namespaces]]
+binding = "FEEDBACK"
+id = "5b1647bc9d6b40cabd0ad42bdef6914f"
