@@ -27,7 +27,7 @@ async function watchPageSession(videoId) {
     html = r.body || '';
     setCookie = r.headers['set-cookie'] || [];
   } catch (e) {
-    const res = await fetch(url, { headers });
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`Watch page failed: ${res.status}`);
     html = await res.text();
     setCookie = typeof res.headers.getSetCookie === 'function'
@@ -136,7 +136,7 @@ async function visionosDownload(videoId, type, session) {
     data = JSON.parse(r.body);
   } catch (e) {
     const res = await fetch(YT_DIRECT_URL, {
-      method: 'POST', headers, body,
+      method: 'POST', headers, body, signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`VisionOS player failed: ${res.status}`);
     data = await res.json();
@@ -171,6 +171,7 @@ const YT_FETCH_URL = 'https://po-token-server.onrender.com/ytfetch';
 async function viaRenderYtFetch(url, method, headers, body) {
   const res = await fetch(YT_FETCH_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(15000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url, method, headers, body }),
   });
@@ -222,7 +223,7 @@ async function innertubeDownload(videoId, type, env) {
   let why = '';
   for (const target of [YT_PROXY_URL, YT_DIRECT_URL]) {
     try {
-      const res = await fetch(target, { method: 'POST', headers, body });
+      const res = await fetch(target, { method: 'POST', headers, body, signal: AbortSignal.timeout(10000) });
       if (!res.ok) {
         why = `Innertube failed: ${res.status}`;
         continue;
@@ -247,12 +248,13 @@ async function innertubeDownload(videoId, type, env) {
 // { title, thumbnail, duration (seconds), download, format (format_id) };
 // normalize to the shape the other routes answer with.
 const RENDER_YTDLP_URL = 'https://po-token-server.onrender.com/ytdlp';
-export async function renderYtdlpDownload(videoId, type, fetchImpl = fetch) {
+export async function renderYtdlpDownload(videoId, type, fetchImpl = fetch, timeoutMs = 40000) {
   const errors = [];
   for (const client of ['mweb', 'default']) {
     try {
       const res = await fetchImpl(RENDER_YTDLP_URL, {
         method: 'POST',
+        signal: AbortSignal.timeout(timeoutMs),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           url: `https://www.youtube.com/watch?v=${videoId}`,
@@ -299,6 +301,8 @@ export async function youtubeDownload(url, type, env) {
   // tries on the same visit after a short pause. The error names every
   // way that failed, so a dead YouTube is honest, not a spinner.
   const errors = [];
+  const started = Date.now();
+  const elapsed = () => Date.now() - started;
   try {
     return await innertubeDownload(videoId, type, env);
   } catch (e) {
@@ -306,7 +310,7 @@ export async function youtubeDownload(url, type, env) {
   }
   let session = null;
   let sessionError = '';
-  for (let s = 0; s < 2 && !session; s++) {
+  for (let s = 0; s < 2 && !session && elapsed() < 30000; s++) {
     try {
       session = await watchPageSession(videoId);
     } catch (e) {
@@ -317,7 +321,7 @@ export async function youtubeDownload(url, type, env) {
   if (!session) {
     errors.push(sessionError);
   } else {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < 2 && elapsed() < 35000; attempt++) {
       try {
         return await visionosDownload(videoId, type, session);
       } catch (e) {
@@ -328,7 +332,9 @@ export async function youtubeDownload(url, type, env) {
     }
   }
   try {
-    return await renderYtdlpDownload(videoId, type);
+    const remaining = 75000 - elapsed();
+    if (remaining < 8000) throw new Error('YouTube routes timed out');
+    return await renderYtdlpDownload(videoId, type, fetch, Math.min(40000, Math.floor(remaining / 2)));
   } catch (e) {
     errors.push(e.message);
   }
